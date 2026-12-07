@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "develop", "feature/**"]
+    tags: ["v*.*.*"]
+  pull_request:
+    branches: ["main", "develop"]
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  gates:
+    name: "${{ matrix.block }}"
+    runs-on: native
+    container:
+      image: python:3.12-slim
+    strategy:
+      fail-fast: false
+      matrix:
+        block: [hygiene, analysis, test, build]
+    steps:
+      - name: Bootstrap job container
+        run: |
+          echo 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/10sandbox-root
+          apt-get update
+          apt-get install -y --no-install-recommends nodejs git curl ca-certificates
+          pip install --no-cache-dir uv
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Sync dependencies
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          uv sync --dev --frozen || uv sync --dev
+
+      - name: Run quality gate block
+        run: ./scripts/ci-local.sh --block "${{ matrix.block }}" --strict
